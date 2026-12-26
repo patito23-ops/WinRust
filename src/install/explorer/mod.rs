@@ -9,6 +9,7 @@ mod dword_snapshot;
 mod guests;
 mod service_control;
 mod service_state;
+mod user_shell;
 use dword_snapshot::{Dword, backup_and_set, restore, restore_once};
 use service_control::{change_start, current_state, ensure_state, is_stopped};
 
@@ -213,6 +214,19 @@ pub(crate) fn rx_install() -> Result<(), String> {
 }
 
 pub(crate) fn rx_uninstall() -> Result<(), String> {
+    user_shell::restore_then(restore_user_shell, remove_rx)
+}
+
+/// `rs-shell --enable` made our exe the user's shell: without it the next sign-in would have no desktop.
+fn restore_user_shell() -> Result<(), String> {
+    let sid = user_shell::whose(init().map(|s| s.sid.as_str()), i18n::reg::get_text(RX_STATE, RX_USER_SID).as_deref())?;
+    ensure_user_hive_loaded(&sid)?; // else a missing hive reads like "no value"
+    let profile = profile_dir(&sid, i18n::reg::get_text, machine_var, Path::is_dir).ok();
+    let var = |n: &str| machine_var(n).or_else(|| user_shell::user_var(n, profile.as_deref()));
+    winrust_common::user_shell::restore(&winrust_common::user_shell::Native, &sid, &rx_dir().join("rs-shell.exe"), var, Path::is_file)
+}
+
+fn remove_rx() -> Result<(), String> {
     let has_snapshot = AUTO_RESTART_SHELL.load(trim_read)?.is_some();
     if !has_snapshot && trim_read(RX_SETUP_PENDING)? == Some(1) {
         // The installer writes the shell associations only after it captures the baseline.

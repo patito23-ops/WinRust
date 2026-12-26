@@ -120,6 +120,10 @@ name = "explorer-service-state"
 path = "src/install/explorer/service_state.rs"
 
 [[test]]
+name = "explorer-user-shell"
+path = "src/install/explorer/user_shell.rs"
+
+[[test]]
 name = "explorer-guests"
 path = "src/install/explorer/guests.rs"
 

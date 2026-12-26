@@ -86,10 +86,15 @@ pub fn set_dword(path: &str, name: &str, v: u32) -> bool {
 
 /// Deletes a value natively. true when it is gone (also when it never existed).
 pub fn delete_value(path: &str, name: &str) -> bool {
-    use windows_sys::Win32::{Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND}, System::Registry::*};
-    let Some((root, sub)) = split(path) else { return false };
+    try_delete(path, name).is_ok()
+}
+
+/// `delete_value` with the Win32 error code.
+pub(crate) fn try_delete(path: &str, name: &str) -> Result<(), u32> {
+    use windows_sys::Win32::{Foundation::{ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER, ERROR_PATH_NOT_FOUND}, System::Registry::*};
+    let Some((root, sub)) = split(path) else { return Err(ERROR_INVALID_PARAMETER) };
     let rc = unsafe { RegDeleteKeyValueW(root, sub.as_ptr(), w(name).as_ptr()) };
-    rc == 0 || rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND
+    if matches!(rc, 0 | ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND) { Ok(()) } else { Err(rc) }
 }
 
 /// Every value of a key as (name, type, data); empty when the key is missing.
@@ -161,31 +166,56 @@ pub fn user_path(path: &str) -> String {
 }
 
 pub(crate) fn raw(path: &str, name: Option<&str>) -> Option<(u32, Vec<u8>)> {
-    use windows_sys::Win32::System::Registry::*;
-    let (root, sub) = split(path)?;
+    try_raw(path, name).ok().flatten()
+}
+
+/// `raw` that tells a missing key or value (`Ok(None)`) from one that could not be read (the Win32 error code).
+pub(crate) fn try_raw(path: &str, name: Option<&str>) -> Result<Option<(u32, Vec<u8>)>, u32> {
+    use windows_sys::Win32::{Foundation::{ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER, ERROR_PATH_NOT_FOUND}, System::Registry::*};
+    let (root, sub) = split(path).ok_or(ERROR_INVALID_PARAMETER)?;
+    let missing = |rc| if matches!(rc, ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND) { Ok(None) } else { Err(rc) };
     unsafe {
         let mut k = std::ptr::null_mut();
-        if RegOpenKeyExW(root, sub.as_ptr(), 0, KEY_READ, &mut k) != 0 {
-            return None;
+        let rc = RegOpenKeyExW(root, sub.as_ptr(), 0, KEY_READ, &mut k);
+        if rc != 0 {
+            return missing(rc);
         }
         let r = match name {
-            None => Some((0, vec![])),
+            None => Ok(Some((0, vec![]))),
             Some(n) => {
                 let n = w(n);
                 let (mut ty, mut len) = (0u32, 0u32);
-                if RegQueryValueExW(k, n.as_ptr(), std::ptr::null(), &mut ty, std::ptr::null_mut(), &mut len) != 0 {
-                    None
-                } else {
-                    let mut b = vec![0u8; len as usize];
-                    let ok = RegQueryValueExW(k, n.as_ptr(), std::ptr::null(), &mut ty, b.as_mut_ptr(), &mut len) == 0;
+                let mut rc = RegQueryValueExW(k, n.as_ptr(), std::ptr::null(), &mut ty, std::ptr::null_mut(), &mut len);
+                let mut b = vec![0u8; len as usize];
+                if rc == 0 {
+                    rc = RegQueryValueExW(k, n.as_ptr(), std::ptr::null(), &mut ty, b.as_mut_ptr(), &mut len);
                     b.truncate(len as usize);
-                    ok.then_some((ty, b))
                 }
+                if rc == 0 { Ok(Some((ty, b))) } else { missing(rc) }
             }
         };
         RegCloseKey(k);
         r
     }
+}
+
+/// `%NAME%` replaced where `var` knows the name; the rest stays as written (a folder name may hold a `%`).
+pub fn expand(s: &str, var: impl Fn(&str) -> Option<String>) -> String {
+    let (mut out, mut rest) = (String::new(), s);
+    while let Some((before, after)) = rest.split_once('%') {
+        out.push_str(before);
+        match after.split_once('%').and_then(|(name, tail)| Some((var(name)?, tail))) {
+            Some((value, tail)) => {
+                out.push_str(&value);
+                rest = tail;
+            }
+            None => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out + rest
 }
 
 /// The value as a number when it is a REG_DWORD; None when missing or of another type.

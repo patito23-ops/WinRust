@@ -1,7 +1,7 @@
 // rs-shell              run as the user's shell: wallpaper, Run keys + Startup folders, topbar (restarted when it dies),
 //                       explorer.exe as the fallback shell if topbar keeps dying
-// rs-shell --enable     make it THIS user's shell (HKCU Winlogon\Shell; other users and the system are untouched)
-// rs-shell --disable    back to the normal shell (deletes that one value)
+// rs-shell --enable     make it THIS user's shell (HKCU Winlogon\Shell, the old value is kept for --disable and the uninstall; other users and the system are untouched)
+// rs-shell --disable    back to the shell from before (none kept: that one value is deleted); only when this rs-shell.exe is the shell
 // rs-shell --dry-run    print what it would start, change nothing
 // rs-shell --overlay    run NEXT TO explorer.exe (it stays the shell): topbar + desktop + keep the bar alive. Started at logon by the "rs-overlay" scheduled task (HKCU Run as the fallback).
 // Put it next to topbar.exe. Recovery from a black screen: Ctrl+Alt+Del -> Task Manager -> run explorer.exe,
@@ -22,8 +22,8 @@ mod shell;
 use autostart::{autostart, night_light_cmd, split_exe_command, startup_run};
 use overlay::{DesktopPolicy, bootstrap, overlay, replace_on};
 use shell::{find_exe, run_shell};
-use std::{os::windows::process::CommandExt, process::Command};
-use winrust_common::{reg, startup};
+use std::process::Command;
+use winrust_common::{reg, startup, user_shell};
 
 const WINLOGON: &str = r"HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
 pub(crate) const NO_WINDOW: u32 = 0x0800_0000;
@@ -34,11 +34,6 @@ pub(crate) fn quiet(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut c = Command::new(program);
     c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     c
-}
-
-fn reg(args: &[&str]) -> Option<String> {
-    let o = Command::new("reg").args(args).creation_flags(NO_WINDOW).output().ok()?;
-    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
 
@@ -62,16 +57,21 @@ fn main() {
             if !find_exe("topbar.exe").exists() {
                 eprintln!("{}", winrust_common::tf!("refusing: topbar.exe is not next to {} (no bar = no way to launch anything)", "refusing: topbar.exe is not next to {} (no bar = no way to launch anything)", tw: "無法啟用：在 {} 所在的資料夾中找不到 topbar.exe。若沒有工作列，就無法啟動程式。", uk: "відхилено: topbar.exe не знайдено поруч із {} (без панелі неможливо нічого запустити)", es: "rechazado: topbar.exe no está junto a {} (sin barra no hay forma de iniciar nada)", exe.display()));
                 1
-            } else if reg(&["add", WINLOGON, "/v", "Shell", "/t", "REG_SZ", "/d", &exe.to_string_lossy(), "/f"]).is_some() {
+            } else if let Err(e) = user_shell::enable(&user_shell::Native, &exe.to_string_lossy(), |n| std::env::var(n).ok()) {
+                eprintln!("{}: {e}", winrust_common::t!("reg add failed", "reg add failed", tw: "reg add 執行失敗", uk: "помилка reg add", es: "reg add falló"));
+                1
+            } else {
                 println!("{}", winrust_common::tf!("done: you get rs-shell instead of explorer at the next sign-in.\nundo: rs-shell --disable   (or: reg delete \"{WINLOGON}\" /v Shell /f)", "done: you get rs-shell instead of explorer at the next sign-in.\nundo: rs-shell --disable   (or: reg delete \"{WINLOGON}\" /v Shell /f)", tw: "已完成。下次登入時，將以 rs-shell 取代檔案總管。\n若要還原，請執行 rs-shell --disable（或 reg delete \"{WINLOGON}\" /v Shell /f）", uk: "готово: під час наступного входу замість explorer запуститься rs-shell.\nскасувати: rs-shell --disable   (або: reg delete \"{WINLOGON}\" /v Shell /f)", es: "hecho: al iniciar sesión la próxima vez tendrás rs-shell en lugar de explorer.\ndeshacer: rs-shell --disable   (o: reg delete \"{WINLOGON}\" /v Shell /f)"));
                 0
-            } else { eprintln!("{}", winrust_common::t!("reg add failed", "reg add failed", tw: "reg add 執行失敗", uk: "помилка reg add", es: "reg add falló")); 1 }
+            }
         }
         ["--disable"] => {
-            // deleting a value that is not there is fine too
-            let _ = reg(&["delete", WINLOGON, "/v", "Shell", "/f"]);
-            println!("{}", winrust_common::t!("done: normal shell at the next sign-in", "done: normal shell at the next sign-in", tw: "已完成。下次登入時會還原 Windows 原有的桌面介面。", uk: "готово: звичайна оболонка під час наступного входу", es: "hecho: shell normal al iniciar sesión la próxima vez"));
-            0
+            let exe = std::env::current_exe().unwrap_or_default();
+            match user_shell::disable(&user_shell::Native, &exe, |n| std::env::var(n).ok(), std::path::Path::is_file) {
+                Ok(true) => { println!("{}", winrust_common::t!("готово: прежняя оболочка вернётся при следующем входе", "done: your previous shell is back at the next sign-in", ja: "完了: 次回のサインイン時に以前のシェルに戻ります", pt: "pronto: o shell anterior volta no próximo login", zh: "完成：下次登录时恢复之前的外壳", cs: "hotovo: předchozí prostředí se vrátí při příštím přihlášení", es: "hecho: el shell anterior vuelve en el próximo inicio de sesión", de: "Fertig: Die vorherige Shell ist bei der nächsten Anmeldung zurück", fr: "terminé : l’interface précédente revient à la prochaine connexion", tr: "tamam: önceki kabuk bir sonraki oturum açışta geri gelir", tw: "已完成：下次登入時會還原先前的殼層", ko: "완료: 다음 로그인 시 이전 셸로 돌아갑니다", uk: "готово: попередня оболонка повернеться під час наступного входу")); 0 }
+                Ok(false) => { println!("{}", winrust_common::tf!("{} не является вашей оболочкой: ничего не изменено", "{} is not your shell: nothing was changed", ja: "{} は現在のシェルではありません: 何も変更していません", pt: "{} não é o seu shell: nada foi alterado", zh: "{} 不是您的外壳：未做任何更改", cs: "{} není vaše prostředí: nic se nezměnilo", es: "{} no es tu shell: no se ha cambiado nada", de: "{} ist nicht Ihre Shell: Es wurde nichts geändert", fr: "{} n’est pas votre interface : rien n’a été modifié", tr: "{} kabuğunuz değil: hiçbir şey değiştirilmedi", tw: "{} 不是您的殼層：未做任何變更", ko: "{}은(는) 현재 셸이 아닙니다. 변경된 내용이 없습니다", uk: "{} не є вашою оболонкою: нічого не змінено", exe.display())); 0 }
+                Err(e) => { eprintln!("{}", winrust_common::tf!("не удалось вернуть прежнюю оболочку: {e}", "the previous shell could not be restored: {e}", ja: "以前のシェルを復元できませんでした: {e}", pt: "não foi possível restaurar o shell anterior: {e}", zh: "无法恢复之前的外壳：{e}", cs: "předchozí prostředí se nepodařilo obnovit: {e}", es: "no se pudo restaurar el shell anterior: {e}", de: "Die vorherige Shell konnte nicht wiederhergestellt werden: {e}", fr: "impossible de rétablir l’interface précédente : {e}", tr: "önceki kabuk geri yüklenemedi: {e}", tw: "無法還原先前的殼層：{e}", ko: "이전 셸을 복원할 수 없습니다: {e}", uk: "не вдалося повернути попередню оболонку: {e}")); 1 }
+            }
         }
         _ => { eprintln!("{}", winrust_common::t!("usage: rs-shell [--enable | --disable | --dry-run]", "usage: rs-shell [--enable | --disable | --dry-run]", tw: "用法：rs-shell [--enable | --disable | --dry-run]", uk: "використання: rs-shell [--enable | --disable | --dry-run]", es: "uso: rs-shell [--enable | --disable | --dry-run]")); 2 }
     };

@@ -1,6 +1,6 @@
 //! The signed-in user's profile folder. Also a test target (std and winrust-common only).
 use std::path::{Path, PathBuf};
-use winrust_common::{launch, tf};
+use winrust_common::{launch, reg::expand, tf};
 
 /// The profile folder of `sid`, which must exist: an elevated install that creates what is missing would otherwise make a
 /// false one. `read` is a native registry read (reg.exe prints in the OEM code page: "José" came back as "Jos\u{FFFD}").
@@ -17,25 +17,6 @@ pub(crate) fn profile_dir(
         return Ok(dir);
     }
     Err(tf!("папка профиля пользователя не найдена: {}", "the user's profile folder was not found: {}", ja: "ユーザーのプロファイル フォルダーが見つかりません: {}", pt: "a pasta de perfil do usuário não foi encontrada: {}", zh: "找不到用户的配置文件夹：{}", cs: "složka profilu uživatele nebyla nalezena: {}", es: "no se encontró la carpeta de perfil del usuario: {}", de: "Der Profilordner des Benutzers wurde nicht gefunden: {}", fr: "le dossier de profil de l’utilisateur est introuvable : {}", tr: "kullanıcının profil klasörü bulunamadı: {}", tw: "找不到使用者的設定檔資料夾：{}", ko: "사용자의 프로필 폴더를 찾을 수 없습니다: {}", uk: "теку профілю користувача не знайдено: {}", dir.display()))
-}
-
-/// `%NAME%` replaced where `var` knows the name; the rest stays as written (a folder name may hold a `%`).
-fn expand(s: &str, var: impl Fn(&str) -> Option<String>) -> String {
-    let (mut out, mut rest) = (String::new(), s);
-    while let Some((before, after)) = rest.split_once('%') {
-        out.push_str(before);
-        match after.split_once('%').and_then(|(name, tail)| Some((var(name)?, tail))) {
-            Some((value, tail)) => {
-                out.push_str(&value);
-                rest = tail;
-            }
-            None => {
-                out.push('%');
-                rest = after;
-            }
-        }
-    }
-    out + rest
 }
 
 /// The variables that are the same for every account. Not the process environment: with UAC answered by another
