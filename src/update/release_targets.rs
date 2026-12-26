@@ -12,7 +12,7 @@ pub(super) fn targets(name: &str) -> Vec<PathBuf> {
         "topbar.exe" | "reshell.exe" | "oxid-settings.exe" => vec![bar_dir().join(name)],
         "view-bar-spotify.exe" => {
             let mut v = vec![];
-            if let Some(d) = crate::install::user_local_appdata() {
+            if let Ok(d) = crate::install::user_local_appdata() {
                 v.push(d.join(r"WinRust\spotify-widget\view-bar-spotify.exe"));
             }
             v
@@ -35,7 +35,7 @@ pub(super) fn plugin_files(plugin: &str) -> Vec<(&'static str, PathBuf)> {
         "rtaskmgr-win32" => vec![("Task manager.exe", tm_dir().join("rtaskmgr-win32.exe")), ("rs-du.exe", tm_dir().join("rs-du.exe")), ("debloat.exe", tm_dir().join("debloat.exe"))],
         "topbar" => {
             let mut v = vec![("topbar.exe", bar_dir().join("topbar.exe")), ("reshell.exe", bar_dir().join("reshell.exe")), ("oxid-settings.exe", bar_dir().join("oxid-settings.exe")), ("rs-du.exe", tm_dir().join("rs-du.exe"))];
-            if let Some(d) = crate::install::user_local_appdata() {
+            if let Ok(d) = crate::install::user_local_appdata() {
                 v.push(("view-bar-spotify.exe", d.join(r"WinRust\spotify-widget\view-bar-spotify.exe")));
             }
             v
