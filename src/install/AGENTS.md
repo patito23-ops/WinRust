@@ -23,6 +23,7 @@ What each plugin changes in Windows and how that is undone. Used by the window a
 
 - Save the old value in the journal **before** you write a new one (`Journal::set_reg` and friends). A change with no journal entry cannot be undone.
 - An install that fails on a first install is rolled back by `install_plugin`; on an update it must leave the working copy alone.
+- A program that may hold unsaved work (`install::may_hold_work`) is closed with `tool_close` before anything is changed; an `Err` stops the step. Never `kill_exe` it.
 - Non-fatal problems go to `soft(what, result)`: they become a warning count and a line in `install.log`.
 - The installer is elevated. Anything a user could write (temp folders, a user-owned journal) must not decide what runs as SYSTEM:
   the payload is unpacked under Program Files and the journal lives there too.

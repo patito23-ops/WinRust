@@ -20,7 +20,7 @@ pub(crate) fn st_install() -> Result<(), String> {
 pub(crate) fn st_uninstall() -> Result<(), String> {
     i18n::proc::kill_exe(&st_dir().join("rs-wallpaper.exe"));
     let _ = run("reg", &["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "WinRustWallpaper", "/f"]);
-    tool_remove("rust-settings.exe", &st_dir(), Some("WinRust Settings")); // also ends the night-light helper (same exe)
+    tool_remove("rust-settings.exe", &st_dir(), Some("WinRust Settings"))?; // also ends the night-light helper (same exe)
     // what the night-light switch left for the user: its autostart value and its setting
     let _ = run("reg", &["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "WinRustNightLight", "/f"]);
     let _ = run("reg", &["delete", r"HKCU\Software\WinRust\NightLight", "/f"]);
@@ -39,8 +39,7 @@ pub(crate) fn ks_install() -> Result<(), String> {
 }
 
 pub(crate) fn ks_uninstall() -> Result<(), String> {
-    tool_remove("rust-shortcuts.exe", &ks_dir(), Some("WinRust Shortcuts"));
-    Ok(())
+    tool_remove("rust-shortcuts.exe", &ks_dir(), Some("WinRust Shortcuts"))
 }
 
 /// rust-explorer as a plain file manager next to the Windows taskbar (#196): nothing replaced, no topbar needed.
@@ -52,9 +51,9 @@ pub(crate) fn files_dir() -> PathBuf {
 pub(crate) const FILES_EXE: &str = "rs-files.exe";
 
 pub(crate) fn files_install() -> Result<(), String> {
+    let dst = files_dir().join(FILES_EXE);
+    tool_close(&dst)?;
     with_payload(&["rust-explorer.exe"], |d| {
-        let dst = files_dir().join(FILES_EXE);
-        i18n::proc::kill_exe(&dst);
         fs::create_dir_all(files_dir()).map_err(|e| e.to_string())?;
         put(&d.join("rust-explorer.exe"), &dst)?;
         soft("WinRust Explorer", shortcut(&start_lnk("WinRust Explorer"), &dst, ""));
@@ -63,8 +62,7 @@ pub(crate) fn files_install() -> Result<(), String> {
 }
 
 pub(crate) fn files_uninstall() -> Result<(), String> {
-    tool_remove(FILES_EXE, &files_dir(), Some("WinRust Explorer"));
-    Ok(())
+    tool_remove(FILES_EXE, &files_dir(), Some("WinRust Explorer"))
 }
 
 /// Also moves an old install out of the real WizTree's folder: the shortcut then points at the new place.
@@ -75,7 +73,7 @@ pub(crate) fn wz_install() -> Result<(), String> {
 }
 
 pub(crate) fn wz_uninstall() -> Result<(), String> {
-    tool_remove("wiztree.exe", &wz_dir(), Some("WinRust Disk"));
+    tool_remove("wiztree.exe", &wz_dir(), Some("WinRust Disk"))?;
     wz_drop_old();
     Ok(())
 }
@@ -110,8 +108,7 @@ pub(crate) fn pv_uninstall() -> Result<(), String> {
     let _ = run("reg", &["delete", r"HKLM\SOFTWARE\RegisteredApplications", "/v", PV_APP, "/f"]);
     let _ = run("reg", &["delete", &format!(r"HKLM\SOFTWARE\Classes\{PV_PROG}"), "/f"]);
     let _ = run("reg", &["delete", r"HKLM\SOFTWARE\WinRust\PhotoView", "/f"]);
-    tool_remove("photoview.exe", &pv_dir(), Some("Photo viewer"));
-    Ok(())
+    tool_remove("photoview.exe", &pv_dir(), Some("Photo viewer"))
 }
 
 /// Installing = applying: debloat.exe --apply writes an undo file first, uninstalling plays it back.
@@ -125,8 +122,7 @@ pub(crate) fn db_uninstall() -> Result<(), String> {
     if exe.is_file() {
         out(&exe.display().to_string(), &["--undo"])?; // on failure the exe and the undo file stay, so it can be repeated
     }
-    tool_remove("debloat.exe", &db_dir(), None);
-    Ok(())
+    tool_remove("debloat.exe", &db_dir(), None)
 }
 
 /// Installing = removing: purge.exe --apply deletes the bundled apps and telemetry tasks FOR GOOD. Uninstalling only deletes
@@ -143,6 +139,5 @@ pub(crate) fn pu_install() -> Result<(), String> {
 }
 
 pub(crate) fn pu_uninstall() -> Result<(), String> {
-    tool_remove("purge.exe", &pu_dir(), None);
-    Ok(())
+    tool_remove("purge.exe", &pu_dir(), None)
 }

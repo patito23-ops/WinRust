@@ -86,11 +86,23 @@ pub(crate) fn db_dir() -> PathBuf {
     program_files().join("debloat")
 }
 
-/// Copies `exe` out of the payload into `dir` (an update: the running copy is killed first) and adds the Start Menu shortcut `lnk`.
+/// Ends the running copies of a tool. One that may hold unsaved work is asked to close instead, and staying open is an error:
+/// call this before anything is changed.
+pub(super) fn tool_close(exe: &Path) -> Result<(), String> {
+    let name = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if !i18n::install::may_hold_work(&name) {
+        i18n::proc::kill_exe(exe);
+        return Ok(());
+    }
+    let id = if name == FILES_EXE { "rust-explorer-app" } else { "wintools" };
+    i18n::install::close_exe(exe, i18n::install::component_label(id))
+}
+
+/// Copies `exe` out of the payload into `dir` (an update: the running copy is closed first) and adds the Start Menu shortcut `lnk`.
 pub(crate) fn tool_install(exe: &str, dir: &Path, lnk: Option<&str>) -> Result<(), String> {
+    let dst = dir.join(exe);
+    tool_close(&dst)?;
     with_payload(&[exe], |d| {
-        let dst = dir.join(exe);
-        i18n::proc::kill_exe(&dst);
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         put(&d.join(exe), &dst)?;
         if let Some(n) = lnk {
@@ -101,11 +113,12 @@ pub(crate) fn tool_install(exe: &str, dir: &Path, lnk: Option<&str>) -> Result<(
 }
 
 /// Ends the tool and deletes its folder (one of our own, nothing else lives there). Whatever is still held after the retries
-/// is reported instead of left behind silently (#422).
-pub(crate) fn tool_remove(exe: &str, dir: &Path, lnk: Option<&str>) {
+/// is reported instead of left behind silently (#422). `Err`: the tool holds unsaved work and stayed open, nothing was removed.
+pub(crate) fn tool_remove(exe: &str, dir: &Path, lnk: Option<&str>) -> Result<(), String> {
+    tool_close(&dir.join(exe))?;
     if let Some(n) = lnk {
         let _ = fs::remove_file(start_lnk(n));
     }
-    i18n::proc::kill_exe(&dir.join(exe));
     soft(&dir.display().to_string(), retry(|| fs::remove_dir_all(dir)));
+    Ok(())
 }

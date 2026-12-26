@@ -106,9 +106,9 @@ fn wt_open_without() {
 }
 
 pub(crate) fn wt_uninstall() -> Result<(), String> {
+    tool_close(&wt_dir().join("wintools.exe"))?; // before any change: Notepad may hold unsaved text
     wt_restore()?; // first: with the exe gone, Notepad and the rest would not start at all
     wt_links(true);
     wt_open_without();
-    tool_remove("wintools.exe", &wt_dir(), None);
-    Ok(())
+    tool_remove("wintools.exe", &wt_dir(), None)
 }

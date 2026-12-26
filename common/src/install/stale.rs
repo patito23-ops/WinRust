@@ -157,17 +157,16 @@ pub fn restart_stale_component(
         if stale_pids.is_empty() {
             continue;
         }
-        let windows = super::close::windows_of(&stale_pids);
-        if id == "wintools" {
-            super::close::close(&stale_pids, &windows);
+        let shown = super::close::any_visible(&stale_pids);
+        if path.file_name().is_some_and(|n| super::may_hold_work(&n.to_string_lossy())) {
+            super::close::close_pids(path, component_label(id), &stale_pids)?; // unsaved work: asked, never ended
             killed_any = true;
-            continue;
-        }
-        for (pid, p, _) in &procs {
-            if stale_pids.contains(pid) && matches_exe_or_old(p, &target) {
-                crate::proc::kill(*pid);
-                killed_any = true;
+            if id == "wintools" {
+                continue; // not started again: which of the tools were open is not known
             }
+        } else {
+            stale_pids.iter().for_each(|&pid| crate::proc::kill(pid)); // not empty, see above
+            killed_any = true;
         }
         if id == "rust-explorer" {
             need_overlay = true;
@@ -182,7 +181,7 @@ pub fn restart_stale_component(
                 "rust-settings.exe" => {
                     // the night light is a hidden helper of the same exe; without it the filter goes at the next game or sleep
                     night_light = crate::reg::get_dword(r"HKCU\Software\WinRust\NightLight", "Kelvin").is_some_and(|k| k > 0).then(|| path.clone());
-                    (None, !windows.is_empty())
+                    (None, shown)
                 }
                 "oxid-settings.exe" | "photoview.exe" | "debloat.exe" | "purge.exe" => (None, false),
                 _ => (None, true),
