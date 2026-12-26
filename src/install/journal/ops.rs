@@ -76,14 +76,76 @@ pub(crate) fn restore_with(
     }
 }
 
-/// Puts everything back, newest first. Nothing is taken out of the journal here, so a retry can finish.
-pub(crate) fn play_back_with(path: &Path, mut restore_entry: impl FnMut(&Entry) -> Result<(), String>) -> Result<(), String> {
-    let errs: Vec<String> = entries_at(path)?.iter().rev().filter_map(|e| restore_entry(e).err()).collect();
-    if !errs.is_empty() {
-        return Err(errs.join("; "));
+/// Checks the journal at `path`. A missing one starts with `legacy()`: what a launcher from before the journal changed.
+pub(crate) fn open_at(path: &Path, legacy: impl FnOnce() -> Vec<Entry>) -> Result<(), String> {
+    let err = |e: std::io::Error| format!("{}: {e}", path.display());
+    match fs::metadata(path) {
+        Ok(_) => entries_at(path).map(|_| ()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+            let text: String = legacy().iter().filter_map(Entry::line).map(|l| l + "\n").collect();
+            let mut f = fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(err)?;
+            f.write_all(text.as_bytes()).and_then(|_| f.sync_all()).map_err(err)
+        }
+        Err(e) => Err(err(e)),
     }
-    Ok(())
 }
+
+/// Puts everything back, newest first. What was restored leaves the journal, so a retry does not undo what the user changed
+/// since; what failed stays in it. The file stays too, even empty (see `Journal::give_back`). Ok(true): there was something.
+pub(crate) fn give_back_with(path: &Path, mut restore_entry: impl FnMut(&Entry) -> Result<(), String>) -> Result<bool, String> {
+    let entries = entries_at(path)?;
+    if entries.is_empty() {
+        return Ok(false);
+    }
+    let (mut left, mut errs) = (vec![], vec![]);
+    for e in entries.iter().rev() {
+        if let Err(err) = restore_entry(e) {
+            left.insert(0, e);
+            errs.push(err);
+        }
+    }
+    // written aside and moved in: a cut write must not lose the entries that are still needed
+    let text: String = left.iter().filter_map(|e| e.line()).map(|l| l + "\n").collect();
+    let new = path.with_extension("new");
+    if let Err(e) = fs::write(&new, text).and_then(|_| fs::rename(&new, path)) {
+        let _ = fs::remove_file(&new);
+        errs.push(format!("{}: {e}", path.display()));
+    }
+    if errs.is_empty() { Ok(true) } else { Err(errs.join("; ")) }
+}
+
+/// An uninstall that can be repeated: Windows' settings first, then `stop` (told whether anything was given back), then the
+/// program's folder. The journal goes last and only when the folder is gone: a missing one next to an installed exe is taken
+/// for an old install and filled with Windows' defaults (`open_at`).
+pub(crate) fn uninstall_with(
+    journal: &Path,
+    dir: &Path,
+    restore_entry: impl FnMut(&Entry) -> Result<(), String>,
+    stop: impl FnOnce(bool) -> Result<(), String>,
+    remove: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let stopped = stop(give_back_with(journal, restore_entry)?);
+    let removed = remove(dir);
+    if !matches!(fs::symlink_metadata(dir), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        let mut names: Vec<String> = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        let (what, why) = (format!("{} ({})", dir.display(), names.join(", ")), [removed.err(), stopped.err()].into_iter().flatten().collect::<Vec<_>>().join("; "));
+        return Err(tf!("не удалось удалить файлы: {what}. Закройте использующие их программы и повторите удаление. {why}", "some files could not be deleted: {what}. Close the programs that use them and uninstall again. {why}", ja: "ファイルを削除できませんでした: {what}。使用中のプログラムを閉じて、もう一度アンインストールしてください。{why}", pt: "não foi possível excluir arquivos: {what}. Feche os programas que os usam e desinstale de novo. {why}", zh: "无法删除文件：{what}。请关闭正在使用它们的程序，然后重新卸载。{why}", cs: "soubory se nepodařilo smazat: {what}. Zavřete programy, které je používají, a odinstalujte znovu. {why}", es: "no se pudieron borrar archivos: {what}. Cierra los programas que los usan y vuelve a desinstalar. {why}", de: "Dateien konnten nicht gelöscht werden: {what}. Schließen Sie die Programme, die sie verwenden, und deinstallieren Sie erneut. {why}", fr: "impossible de supprimer des fichiers : {what}. Fermez les programmes qui les utilisent et relancez la désinstallation. {why}", tr: "dosyalar silinemedi: {what}. Bunları kullanan programları kapatıp yeniden kaldırın. {why}", tw: "無法刪除檔案：{what}。請關閉正在使用它們的程式，然後重新解除安裝。{why}", ko: "파일을 삭제할 수 없습니다: {what}. 사용 중인 프로그램을 닫고 다시 제거하세요. {why}", uk: "не вдалося видалити файли: {what}. Закрийте програми, які їх використовують, і повторіть видалення. {why}"));
+    }
+    let _ = fs::remove_file(journal);
+    let _ = fs::remove_dir(journal.parent().unwrap()); // only when empty
+    stopped
+}
+
+/// An uninstall gave everything back and then could not delete all files: still installed, although the main exe may be gone.
+pub(crate) fn half_removed(journal: &Path, dir: &Path) -> bool {
+    fs::metadata(journal).is_ok_and(|m| m.is_file() && m.len() == 0) && fs::read_dir(dir).is_ok_and(|mut d| d.next().is_some())
+}
+
+#[cfg(test)]
+#[path = "uninstall_tests.rs"]
+mod uninstall_tests;
 
 #[cfg(test)]
 mod tests {
@@ -303,14 +365,14 @@ mod tests {
     }
 
     #[test]
-    fn play_back_runs_newest_first_and_completes_when_searchbox_old_none_soft_warns() {
+    fn give_back_runs_newest_first_and_completes_when_searchbox_old_none_soft_warns() {
         let content = format!(
             "svc|WSearch|delayed-auto\nreg|{SH_KEY}|Debugger|-\nreg|{SB_KEY}|SearchboxTaskbarMode|-\n"
         );
         let path = temp_journal(&content);
         let mut order = Vec::new();
         let mut warnings = Vec::new();
-        play_back_with(&path, |entry| {
+        give_back_with(&path, |entry| {
             order.push(entry.clone());
             restore_with(
                 entry,

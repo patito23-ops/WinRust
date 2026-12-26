@@ -30,21 +30,8 @@ pub(crate) fn reg_get(key: &str, name: &str) -> Result<Option<(String, String)>,
 impl Journal {
     /// Opens `plugin`'s journal. A missing one starts with `legacy()`: what a launcher from before the journal changed.
     pub(crate) fn open(plugin: &str, legacy: impl FnOnce() -> Vec<Entry>) -> Result<Journal, String> {
-        let j = Journal(program_files().join(r"WinRust\journal").join(format!("{plugin}.txt")));
-        match fs::metadata(&j.0) {
-            Ok(_) => {
-                ops::entries_at(&j.0)?;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                fs::create_dir_all(j.0.parent().unwrap()).map_err(|e| e.to_string())?;
-                let text: String = legacy().iter().filter_map(Entry::line).map(|l| l + "\n").collect();
-                let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&j.0)
-                    .map_err(|e| format!("{}: {e}", j.0.display()))?;
-                f.write_all(text.as_bytes()).and_then(|_| f.sync_all())
-                    .map_err(|e| format!("{}: {e}", j.0.display()))?;
-            }
-            Err(e) => return Err(format!("{}: {e}", j.0.display())),
-        }
+        let j = Journal(journal_file(plugin));
+        ops::open_at(&j.0, legacy)?;
         Ok(j)
     }
 
@@ -62,17 +49,22 @@ impl Journal {
     /// Puts everything back while the plugin stays installed. The journal stays too, empty: a missing one would be taken
     /// for an install by a launcher from before the journal and be filled with Windows' defaults (`open`).
     pub(crate) fn give_back(&self) -> Result<(), String> {
-        ops::play_back_with(&self.0, restore)?;
-        fs::write(&self.0, "").map_err(|e| format!("{}: {e}", self.0.display()))
+        ops::give_back_with(&self.0, restore).map(|_| ())
     }
 
-    /// Puts everything back for an uninstall. The journal is deleted only when every entry was restored.
-    pub(crate) fn undo(&self) -> Result<(), String> {
-        ops::play_back_with(&self.0, restore)?;
-        let _ = fs::remove_file(&self.0);
-        let _ = fs::remove_dir(self.0.parent().unwrap()); // only when empty
-        Ok(())
+    /// Puts everything back and removes the program (`ops::uninstall_with`). After an `Err` it can be run again.
+    pub(crate) fn uninstall(&self, dir: &Path, stop: impl FnOnce(bool) -> Result<(), String>) -> Result<(), String> {
+        ops::uninstall_with(&self.0, dir, restore, stop, |d| super::tools::retry(|| fs::remove_dir_all(d)))
     }
+}
+
+fn journal_file(plugin: &str) -> PathBuf {
+    program_files().join(r"WinRust\journal").join(format!("{plugin}.txt"))
+}
+
+/// `plugin`'s uninstall left files in `dir`: it stays listed as installed, so that it can be repeated.
+pub(crate) fn half_removed(plugin: &str, dir: &Path) -> bool {
+    ops::half_removed(&journal_file(plugin), dir)
 }
 
 fn restore(e: &Entry) -> Result<(), String> {

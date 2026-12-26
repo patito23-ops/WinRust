@@ -125,19 +125,25 @@ pub(crate) fn install() -> Result<(), String> {
     })
 }
 
+/// Also after an uninstall that could not delete every file: rs.exe may be among the ones that went.
+pub(crate) fn search_installed() -> bool {
+    prog_dir().join("rs.exe").is_file() || half_removed("rust-search", &prog_dir())
+}
+
 pub(crate) fn uninstall() -> Result<(), String> {
     // Restore Windows Search before removing the launcher. An error leaves the plugin available for a retry.
-    journal()?.undo()?;
-    let _ = run("taskkill", &["/f", "/im", "rs-launcher.exe"]);
-    let _ = run("reg", &["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "rs-launcher", "/f"]);
-    let _ = crate::task::delete("rs-launcher");
-    start_wsearch();
-    // run the unpacked copy: an exe cannot delete itself, so the installed one would leave its folder behind
-    let files = with_payload(&["rs.exe"], |src| run(src.join("rs.exe").to_str().unwrap(), &["--uninstall"]));
-    let _ = fs::remove_dir_all(prog_dir());
-    // what the text search remembered about the user's files (the registry backups next to it stay)
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        let _ = fs::remove_file(std::path::Path::new(&local).join(r"rs-search\content.bin"));
-    }
-    files
+    journal()?.uninstall(&prog_dir(), |gave_back| {
+        let _ = run("taskkill", &["/f", "/im", "rs-launcher.exe"]);
+        let _ = run("reg", &["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "rs-launcher", "/f"]);
+        let _ = crate::task::delete("rs-launcher");
+        if gave_back {
+            start_wsearch(); // not on a retry: the user may have stopped it since
+        }
+        // what the text search remembered about the user's files (the registry backups next to it stay)
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let _ = fs::remove_file(std::path::Path::new(&local).join(r"rs-search\content.bin"));
+        }
+        // run the unpacked copy: an exe cannot delete itself, so the installed one would leave its folder behind
+        with_payload(&["rs.exe"], |src| run(src.join("rs.exe").to_str().unwrap(), &["--uninstall"]))
+    })
 }

@@ -8,7 +8,7 @@ What each plugin changes in Windows and how that is undone. Used by the window a
 | File | What |
 |---|---|
 | `mod.rs` | helpers (`out`, `run`, `soft`, `log`, `reg_dword`, `reg_str`), the embedded payload (`with_payload`), `install_plugin`, `uninstall_plugin`, `rollback` |
-| `journal.rs` | `Journal`: writes the old value down before every change (`set_reg`, services, files); uninstall replays it |
+| `journal.rs` | `Journal`: writes the old value down before every change (`set_reg`, services, files); uninstall replays it, and deletes it only once the program's folder is gone (`ops::uninstall_with`) |
 | `session.rs` | whose HKCU to write when UAC was answered by another administrator |
 | `profile.rs` | the signed-in user's profile folder, read natively and checked to exist (test target) |
 | `put.rs` | copies an unpacked exe into place (test target) |
